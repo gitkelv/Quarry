@@ -22,9 +22,7 @@ import logging
 import re
 from typing import Any
 
-from app.config import get_settings
-from agent.llm import chat_json, embed
-from agent.vectors import centroid, cosine
+from agent.llm import chat_json
 
 log = logging.getLogger(__name__)
 
@@ -32,12 +30,7 @@ MAX_COMMENTS = 200
 MAX_COMMENT_CHARS = 400
 MIN_COMMENT_CHARS = 8
 EMBED_BATCH = 64
-MAX_LABELLED = 8
-# Real sentence embeddings cluster cleanly around 0.70. The MOCK_LLM stand-in
-# is lexical, not semantic, so overlapping vocabulary scores far lower and the
-# threshold has to drop with it or nothing ever groups.
-DEFAULT_THRESHOLD = 0.70
-MOCK_THRESHOLD = 0.22
+MAX_LABELLED = 10
 
 # "@name: text", "text — 42 likes", "- text", "12. text" all appear when people
 # copy a comment section. Strip the furniture, keep what was actually said.
@@ -104,27 +97,6 @@ def parse(raw: str) -> list[dict[str, Any]]:
     return out
 
 
-def _cluster(items: list[dict[str, Any]], threshold: float) -> list[list[dict[str, Any]]]:
-    """Greedy grouping by meaning. Longest comments seed, as they carry most signal."""
-    groups: list[list[dict[str, Any]]] = []
-    centroids: list[list[float]] = []
-
-    for item in sorted(items, key=lambda c: len(c["text"]), reverse=True):
-        vector = item["vector"]
-        best, best_score = -1, threshold
-        for index, c in enumerate(centroids):
-            score = cosine(vector, c)
-            if score > best_score:
-                best, best_score = index, score
-        if best < 0:
-            groups.append([item])
-            centroids.append(list(vector))
-        else:
-            groups[best].append(item)
-            centroids[best] = centroid([m["vector"] for m in groups[best]])
-    return groups
-
-
 def _score(members: list[dict[str, Any]]) -> dict[str, Any]:
     authors = {m["author"] for m in members}
     likes = sum(int(m.get("likes") or 0) for m in members)
@@ -136,79 +108,91 @@ def _score(members: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-LABEL_SYSTEM = (
-    "You are a content strategist reading real audience comments{niche}. For each numbered "
-    "group, name the single video the audience is asking for. Be concrete and specific, and "
-    "never invent a request the comments do not support. Reply with JSON only."
-)
-LABEL_HINT = (
-    'Reply with {"groups":[{"index":<int>,"title":"<the video, max 12 words>",'
-    '"angle":"<one sentence on what would answer them>"}]}'
+GROUP_SYSTEM = (
+    "You are a content strategist reading real audience comments{niche}. Group the comments "
+    "that are asking for the SAME thing, even when they use completely different words. "
+    "Two comments belong together only if answering one would answer the other. Leave praise, "
+    "jokes and chit-chat out of every group. Never invent a request the comments do not make. "
+    "Reply with JSON only."
 )
 
+GROUP_HINT = (
+    'Reply with {"groups":[{"title":"<the video they are asking for, max 12 words>",'
+    '"angle":"<one sentence on what would answer them>","members":[<comment numbers>]}]}. '
+    "Use each comment number at most once. Omit comments that belong in no group. "
+    "Return at most 10 groups, largest first."
+)
 
-def _label(groups: list[list[dict[str, Any]]], niche: str) -> dict[int, dict[str, str]]:
-    if not groups:
-        return {}
-    blocks = []
-    for index, members in enumerate(groups):
-        sample = sorted(members, key=lambda m: int(m.get("likes") or 0), reverse=True)[:6]
-        lines = "\n".join(f"  - {m['text'][:180]}" for m in sample)
-        blocks.append(f"Group {index}:\n{lines}")
 
+def _group_by_chat(comments: list[dict[str, Any]], niche: str) -> list[dict[str, Any]]:
+    """Group comments by meaning in a single model call.
+
+    Ollama Cloud serves no embedding model, so the grouping is done by the
+    chat model rather than by cosine distance. The division of labour is the
+    part that matters: the model decides only which comments mean the same
+    thing and what to call the result. Every number the queue reports —
+    distinct askers, comment counts, likes, rank — is still counted in code
+    from the real comments, and the receipts are quoted verbatim. The model
+    never gets to invent evidence.
+    """
     suffix = f" for a creator in the {niche} niche" if niche else ""
+    listing = "\n".join(f"{i}. {c['text'][:200]}" for i, c in enumerate(comments))
+
     result = chat_json(
         [
-            {"role": "system", "content": LABEL_SYSTEM.format(niche=suffix)},
-            {"role": "user", "content": f"{LABEL_HINT}\n\n" + "\n\n".join(blocks)},
+            {"role": "system", "content": GROUP_SYSTEM.format(niche=suffix)},
+            {"role": "user", "content": f"{GROUP_HINT}\n\nComments:\n{listing}"},
         ],
         fallback={"groups": []},
     )
 
-    labelled: dict[int, dict[str, str]] = {}
+    groups: list[dict[str, Any]] = []
+    claimed: set[int] = set()
     for entry in (result.get("groups") or []) if isinstance(result, dict) else []:
-        try:
-            labelled[int(entry["index"])] = {
-                "title": str(entry.get("title", ""))[:160],
-                "angle": str(entry.get("angle", ""))[:300],
-            }
-        except (KeyError, TypeError, ValueError):
+        if not isinstance(entry, dict):
             continue
-    return labelled
+        members = []
+        for raw in entry.get("members") or []:
+            try:
+                index = int(raw)
+            except (TypeError, ValueError):
+                continue
+            if 0 <= index < len(comments) and index not in claimed:
+                claimed.add(index)
+                members.append(comments[index])
+        if not members:
+            continue
+        groups.append({
+            "title": str(entry.get("title", ""))[:160] or None,
+            "angle": str(entry.get("angle", ""))[:300] or None,
+            "members": members,
+        })
+
+    # Anything the model left out is still real; it just stands alone.
+    for index, comment in enumerate(comments):
+        if index not in claimed:
+            groups.append({"title": None, "angle": None, "members": [comment]})
+    return groups
 
 
 def run(raw: str, *, niche: str = "", threshold: float | None = None) -> dict[str, Any]:
-    """Parse, embed, group, score and label. Returns the ranked queue."""
-    if threshold is None:
-        threshold = MOCK_THRESHOLD if get_settings().mock_llm else DEFAULT_THRESHOLD
+    """Parse, group, score and rank. Returns the queue, highest demand first."""
     comments = parse(raw)
+    groups = _group_by_chat(comments, niche)
 
-    vectors: list[list[float]] = []
-    for start in range(0, len(comments), EMBED_BATCH):
-        vectors.extend(embed([c["text"] for c in comments[start:start + EMBED_BATCH]]))
-    for comment, vector in zip(comments, vectors):
-        comment["vector"] = vector
-
-    groups = _cluster(comments, threshold)
     ranked = sorted(
-        ((members, _score(members)) for members in groups),
+        ((g, _score(g["members"])) for g in groups),
         key=lambda pair: pair[1]["score"],
         reverse=True,
     )
 
-    # Label only groups where more than one person asked: a single comment is
-    # not yet a request, and labelling it would invent demand that isn't there.
-    worth_labelling = [members for members, stats in ranked if stats["unique_authors"] >= 2]
-    labels = _label(worth_labelling[:MAX_LABELLED], niche)
-    label_for = {id(members): labels.get(i, {}) for i, members in enumerate(worth_labelling[:MAX_LABELLED])}
-
     queue = []
-    for members, stats in ranked:
-        label = label_for.get(id(members), {})
+    for group, stats in ranked:
+        members = group["members"]
         receipts = sorted(members, key=lambda m: int(m.get("likes") or 0), reverse=True)[:3]
         queue.append({
-            "title": label.get("title") or None,
-            "angle": label.get("angle") or None,
+            "title": group["title"],
+            "angle": group["angle"],
             **stats,
             "receipts": [
                 {"text": r["text"][:200], "author": r["author"], "likes": int(r.get("likes") or 0)}
@@ -216,10 +200,9 @@ def run(raw: str, *, niche: str = "", threshold: float | None = None) -> dict[st
             ],
         })
 
-    grouped = sum(1 for q in queue if q["unique_authors"] >= 2)
     return {
         "comments_read": len(comments),
         "groups_found": len(queue),
-        "real_requests": grouped,
+        "real_requests": sum(1 for q in queue if q["unique_authors"] >= 2),
         "queue": queue[:20],
     }
