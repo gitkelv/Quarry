@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/logo-banner.png" alt="Quarry" width="760" />
+  <img src="docs/logo-animated.gif" alt="Quarry" width="700" />
 </p>
 
 # Quarry
@@ -96,7 +96,10 @@ One place to change the look: `app/web/brand.css`. Warm limestone paper, graphit
 single mineral accent — the seam. Lora for display, Inter for UI, JetBrains Mono for data, each
 with a system fallback so the pages still read correctly if the font CDN is unreachable. The mark is a speech bubble cut away to show rock strata, with the seam running through what
 the audience is saying, in `site/static/logo.svg` (`logo-mono.svg` inherits `currentColor`
-for dark backgrounds, and `docs/logo-mark.png` is the square version).
+for dark backgrounds, and `docs/logo-mark.png` is the square version). The mark animates itself
+on — the outline draws, then the strata slide out from the left — rendered to
+`docs/logo-animated.gif` and `docs/logo-mark-animated.gif` from the `LogoAnim` compositions in
+the film project.
 
 ## Hosting
 
