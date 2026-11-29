@@ -18,6 +18,24 @@ Built for **Fly.io Hacksgiving 2026** (Nov 23–29).
 
 ---
 
+## What it looks like
+
+The public page, and the try-it panel running a real paste — eighteen comments from a
+fitness channel, grouped into the four videos the audience actually asked for.
+
+![Quarry — the public page](docs/01-hero.png)
+
+![Quarry — a real run](docs/02-try-it.png)
+
+Every row traces back to the comments it came from, so the label can be checked against
+the evidence rather than taken on trust.
+
+![What Quarry does](docs/03-bento.png)
+
+![No credentials on the machine](docs/04-zero-keys.png)
+
+---
+
 ## What it does
 
 **The demand queue (the product).** Scrapes the comments on your channels *and* your closest rivals', groups them by what they are actually asking for — not by keyword, so "how do you cut this fast" and "whats your editing workflow" land in the same request — and ranks the groups by how many *distinct people* asked. Each row carries the quotes that prove the request is real, so nothing is taken on the model's word.
