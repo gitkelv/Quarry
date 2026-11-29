@@ -1,4 +1,6 @@
-<img src="app/web/logo.svg" width="44" alt="Quarry" />
+<p align="center">
+  <img src="docs/logo-banner.png" alt="Quarry" width="760" />
+</p>
 
 # Quarry
 
