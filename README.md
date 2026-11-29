@@ -94,9 +94,9 @@ to whoever owns the Sprite. A visitor brings their own comments rather than thei
 
 One place to change the look: `app/web/brand.css`. Warm limestone paper, graphite ink, and a
 single mineral accent — the seam. Lora for display, Inter for UI, JetBrains Mono for data, each
-with a system fallback so the pages still read correctly if the font CDN is unreachable. The mark
-is three strata bands with the middle seam running deeper, in `app/web/logo.svg`
-(`logo-mono.svg` inherits `currentColor` for dark backgrounds).
+with a system fallback so the pages still read correctly if the font CDN is unreachable. The mark is a speech bubble cut away to show rock strata, with the seam running through what
+the audience is saying, in `site/static/logo.svg` (`logo-mono.svg` inherits `currentColor`
+for dark backgrounds, and `docs/logo-mark.png` is the square version).
 
 ## Hosting
 
