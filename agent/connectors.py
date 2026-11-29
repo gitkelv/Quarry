@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import logging
+import random
 import time
 from dataclasses import dataclass
 from typing import Any, Iterable
@@ -258,6 +259,23 @@ def registry() -> ConnectorRegistry:
     return _registry
 
 
+# Shared infrastructure gets busy. These are worth waiting out rather than
+# surfacing to whoever is clicking the button.
+TRANSIENT = {429, 500, 502, 503, 504}
+MAX_ATTEMPTS = 4
+
+
+def _retry_after(response: httpx.Response, attempt: int) -> float:
+    """Honour the server's own backoff hint, else exponential with jitter."""
+    header = response.headers.get("retry-after")
+    if header:
+        try:
+            return min(float(header), 20.0)
+        except ValueError:
+            pass
+    return min(0.8 * (2 ** attempt), 12.0) + random.uniform(0, 0.4)
+
+
 def gateway_request(
     key: str,
     method: str,
@@ -271,21 +289,52 @@ def gateway_request(
 
     Deliberately sends no Authorization header. If you add one, the gateway
     still works, but you have reintroduced the secret this design removes.
+
+    Transient upstream failures are retried with backoff: a model answering
+    503 because it is briefly busy should not become an error in front of
+    someone trying the demo.
     """
     connector = registry().get(key)
     url = connector.url(path)
-    try:
-        response = httpx.request(
-            method.upper(),
-            url,
-            json=json_body,
-            params=params,
-            timeout=timeout,
-            headers={"Content-Type": "application/json"} if json_body is not None else None,
-        )
-    except httpx.HTTPError as exc:
-        raise ConnectorError(f"{key} gateway call failed: {exc}") from exc
+    response: httpx.Response | None = None
 
+    for attempt in range(MAX_ATTEMPTS):
+        try:
+            response = httpx.request(
+                method.upper(),
+                url,
+                json=json_body,
+                params=params,
+                timeout=timeout,
+                headers={"Content-Type": "application/json"} if json_body is not None else None,
+            )
+        except httpx.HTTPError as exc:
+            if attempt == MAX_ATTEMPTS - 1:
+                raise ConnectorError(f"{key} gateway call failed: {exc}") from exc
+            time.sleep(0.8 * (2 ** attempt))
+            continue
+
+        if response.status_code not in TRANSIENT or attempt == MAX_ATTEMPTS - 1:
+            break
+        delay = _retry_after(response, attempt)
+        log.info(
+            "%s returned %s; retrying in %.1fs (attempt %d/%d)",
+            key, response.status_code, delay, attempt + 1, MAX_ATTEMPTS,
+        )
+        time.sleep(delay)
+
+    assert response is not None
+
+    if response.status_code in TRANSIENT:
+        raise ConnectorError(
+            f"{key} is busy right now and did not settle after {MAX_ATTEMPTS} attempts "
+            f"({response.status_code}). Try again in a moment."
+        )
+    if response.status_code == 402:
+        raise ConnectorError(
+            f"{key} refused the call for billing reasons (402). The connector works; the "
+            f"provider account needs credit. Response: {response.text[:200]}"
+        )
     if response.status_code == 401:
         raise ConnectorError(
             f"{key} gateway returned 401. Gateway calls must originate from a running Sprite, "
