@@ -33,9 +33,16 @@ log = logging.getLogger(__name__)
 
 # Substrings used to recognise a provider in the gateway listing.
 PROVIDER_ALIASES: dict[str, tuple[str, ...]] = {
+    "gemini": ("gemini", "google-gemini", "googlegemini"),
     "ollama": ("ollama", "ollama-cloud", "ollamacloud"),
+    "openai": ("openai",),
     "apify": ("apify",),
 }
+
+# Whichever of these is connected becomes the agent's brain, in this order.
+# Having more than one is fine; the first that resolves wins, so swapping
+# provider is a dashboard action rather than a code change.
+LLM_PREFERENCE: tuple[str, ...] = ("gemini", "ollama", "openai")
 
 CACHE_TTL_SECONDS = 15 * 60
 
@@ -195,6 +202,18 @@ class ConnectorRegistry:
             self._save_disk_cache()
         return found
 
+    def llm(self) -> Connector:
+        """The first preferred LLM connector that is actually available."""
+        for key in LLM_PREFERENCE:
+            connector = self.get(key, required=False)
+            if connector is not None:
+                return connector
+        raise ConnectorError(
+            "No language-model connector is reachable. Add one of "
+            f"{', '.join(LLM_PREFERENCE)} in the Fly dashboard under Connectors, then grant "
+            f"this Sprite access. Last discovery error: {self._last_error or 'none'}"
+        )
+
     def get(self, key: str, *, required: bool = True) -> Connector:
         if not self._cache or (time.time() - self._fetched_at) > CACHE_TTL_SECONDS:
             self.refresh()
@@ -225,6 +244,7 @@ class ConnectorRegistry:
                 for key, c in self._cache.items()
             },
             "missing": [k for k in PROVIDER_ALIASES if k not in self._cache],
+            "llm": next((k for k in LLM_PREFERENCE if k in self._cache), None),
         }
 
 

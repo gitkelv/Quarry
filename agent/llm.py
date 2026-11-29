@@ -1,8 +1,15 @@
-"""Ollama Cloud, reached through the Sprites connector gateway.
+"""The agent's language model, reached through a Sprites connector.
 
-Two entry points: ``chat`` for reasoning and ``embed`` for vectors. Both try
-Ollama's native routes first and fall back to the OpenAI-compatible ones, so a
-change in which surface the connector exposes does not break the agent.
+Which provider answers is decided at runtime by whichever LLM connector the
+Sprite can see (see ``LLM_PREFERENCE`` in ``connectors.py``). That indirection
+exists because provider availability is a billing and dashboard question, not
+a code question: Ollama Cloud, for instance, answers 402 without credits and
+serves no embedding model at all, so being able to swap to Gemini by adding a
+connector — and changing nothing here — is the difference between a working
+agent and a dead one.
+
+Every call still leaves the Sprite with no Authorization header. The gateway
+attaches the credential.
 """
 
 from __future__ import annotations
@@ -13,7 +20,7 @@ import re
 from typing import Any, Sequence
 
 from app.config import get_settings
-from agent.connectors import ConnectorError, gateway_request
+from agent.connectors import ConnectorError, gateway_request, registry
 from agent import offline
 
 log = logging.getLogger(__name__)
@@ -21,28 +28,100 @@ log = logging.getLogger(__name__)
 _JSON_BLOCK = re.compile(r"\{.*\}|\[.*\]", re.DOTALL)
 _THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 
+DEFAULT_MODELS = {
+    "gemini": "gemini-2.5-flash",
+    "ollama": "gpt-oss:120b",
+    "openai": "gpt-4.1-mini",
+}
+
 
 class LLMError(RuntimeError):
     pass
 
 
 def _strip_reasoning(text: str) -> str:
+    """Thinking models wrap their scratchpad in <think>; it is not the answer."""
     return _THINK_BLOCK.sub("", text).strip()
 
 
-def chat(
-    messages: Sequence[dict[str, str]],
-    *,
-    model: str | None = None,
-    temperature: float = 0.2,
-    json_mode: bool = False,
-    timeout: float = 180.0,
+def _model_for(provider: str) -> str:
+    configured = get_settings().chat_model.strip()
+    if configured and configured.lower() not in {"auto", "default"}:
+        # An explicit model only applies to the provider it belongs to.
+        if provider == "gemini" and configured.startswith("gemini"):
+            return configured
+        if provider == "ollama" and not configured.startswith("gemini"):
+            return configured
+        if provider == "openai" and configured.startswith("gpt"):
+            return configured
+    return DEFAULT_MODELS.get(provider, configured or "gpt-oss:120b")
+
+
+def _split_system(messages: Sequence[dict[str, str]]) -> tuple[str, list[dict[str, str]]]:
+    system = "\n\n".join(m["content"] for m in messages if m.get("role") == "system")
+    rest = [m for m in messages if m.get("role") != "system"]
+    return system, rest
+
+
+# --- provider calls --------------------------------------------------------
+def _chat_gemini(
+    messages: Sequence[dict[str, str]], model: str, temperature: float, json_mode: bool, timeout: float
 ) -> str:
-    """Return the assistant's text for a chat completion."""
-    settings = get_settings()
-    if settings.mock_llm:
-        return offline.chat(messages)
-    model = model or settings.chat_model
+    system, rest = _split_system(messages)
+    payload: dict[str, Any] = {
+        "contents": [
+            {
+                "role": "model" if m.get("role") == "assistant" else "user",
+                "parts": [{"text": m.get("content", "")}],
+            }
+            for m in rest
+        ],
+        "generationConfig": {"temperature": temperature},
+    }
+    if system:
+        payload["systemInstruction"] = {"parts": [{"text": system}]}
+    if json_mode:
+        payload["generationConfig"]["responseMimeType"] = "application/json"
+
+    response = gateway_request(
+        "gemini", "POST", f"/v1beta/models/{model}:generateContent", json_body=payload, timeout=timeout
+    )
+    data = response.json()
+    candidates = data.get("candidates") or []
+    if not candidates:
+        blocked = (data.get("promptFeedback") or {}).get("blockReason")
+        raise LLMError(f"Gemini returned no answer{f' ({blocked})' if blocked else ''}")
+    parts = (candidates[0].get("content") or {}).get("parts") or []
+    text = "".join(p.get("text", "") for p in parts)
+    if not text.strip():
+        raise LLMError("Gemini returned an empty answer")
+    return _strip_reasoning(text)
+
+
+def _chat_openai_compatible(
+    key: str, messages: Sequence[dict[str, str]], model: str, temperature: float,
+    json_mode: bool, timeout: float,
+) -> str:
+    payload: dict[str, Any] = {
+        "model": model,
+        "messages": list(messages),
+        "temperature": temperature,
+        "stream": False,
+    }
+    if json_mode:
+        payload["response_format"] = {"type": "json_object"}
+    data = gateway_request(
+        key, "POST", "/v1/chat/completions", json_body=payload, timeout=timeout
+    ).json()
+    choices = data.get("choices") or []
+    if not choices:
+        raise LLMError(f"no completion returned: {str(data)[:300]}")
+    return _strip_reasoning((choices[0].get("message") or {}).get("content", ""))
+
+
+def _chat_ollama(
+    messages: Sequence[dict[str, str]], model: str, temperature: float, json_mode: bool, timeout: float
+) -> str:
     payload: dict[str, Any] = {
         "model": model,
         "messages": list(messages),
@@ -51,32 +130,37 @@ def chat(
     }
     if json_mode:
         payload["format"] = "json"
-
     try:
-        response = gateway_request("ollama", "POST", "/api/chat", json_body=payload, timeout=timeout)
-        data = response.json()
+        data = gateway_request("ollama", "POST", "/api/chat", json_body=payload, timeout=timeout).json()
         content = (data.get("message") or {}).get("content", "")
         if content:
             return _strip_reasoning(content)
     except ConnectorError as exc:
-        log.info("native /api/chat unavailable (%s); trying OpenAI-compatible route", exc)
+        log.info("ollama /api/chat unavailable (%s); trying the OpenAI-compatible route", exc)
+    return _chat_openai_compatible("ollama", messages, model, temperature, json_mode, timeout)
 
-    oai_payload: dict[str, Any] = {
-        "model": model,
-        "messages": list(messages),
-        "temperature": temperature,
-        "stream": False,
-    }
-    if json_mode:
-        oai_payload["response_format"] = {"type": "json_object"}
-    response = gateway_request(
-        "ollama", "POST", "/v1/chat/completions", json_body=oai_payload, timeout=timeout
-    )
-    data = response.json()
-    choices = data.get("choices") or []
-    if not choices:
-        raise LLMError(f"no completion returned: {str(data)[:300]}")
-    return _strip_reasoning((choices[0].get("message") or {}).get("content", ""))
+
+# --- public API ------------------------------------------------------------
+def chat(
+    messages: Sequence[dict[str, str]],
+    *,
+    model: str | None = None,
+    temperature: float = 0.2,
+    json_mode: bool = False,
+    timeout: float = 180.0,
+) -> str:
+    """Return the assistant's text, from whichever provider is connected."""
+    if get_settings().mock_llm:
+        return offline.chat(messages)
+
+    provider = registry().llm().key
+    chosen = model or _model_for(provider)
+
+    if provider == "gemini":
+        return _chat_gemini(messages, chosen, temperature, json_mode, timeout)
+    if provider == "ollama":
+        return _chat_ollama(messages, chosen, temperature, json_mode, timeout)
+    return _chat_openai_compatible(provider, messages, chosen, temperature, json_mode, timeout)
 
 
 def chat_json(
@@ -104,30 +188,41 @@ def chat_json(
 
 
 def embed(texts: Sequence[str], *, model: str | None = None, timeout: float = 180.0) -> list[list[float]]:
-    """Embed a batch of texts. Returns one vector per input, in order."""
+    """Embed a batch of texts, where the connected provider offers embeddings.
+
+    Ollama Cloud does not, which is why the comment grouping is done by the
+    chat model instead. Kept for providers that do, and for the offline mode.
+    """
     settings = get_settings()
     inputs = [t if t.strip() else " " for t in texts]
     if not inputs:
         return []
     if settings.mock_llm:
         return [offline.embed_one(t) for t in inputs]
+
+    provider = registry().llm().key
+    if provider == "gemini":
+        model = model or "text-embedding-004"
+        out: list[list[float]] = []
+        for text in inputs:
+            data = gateway_request(
+                "gemini",
+                "POST",
+                f"/v1beta/models/{model}:embedContent",
+                json_body={"content": {"parts": [{"text": text}]}},
+                timeout=timeout,
+            ).json()
+            values = (data.get("embedding") or {}).get("values")
+            if not values:
+                raise LLMError("Gemini returned no embedding")
+            out.append([float(v) for v in values])
+        return out
+
     model = model or settings.embed_model
-
-    try:
-        response = gateway_request(
-            "ollama", "POST", "/api/embed", json_body={"model": model, "input": inputs}, timeout=timeout
-        )
-        vectors = response.json().get("embeddings")
-        if isinstance(vectors, list) and len(vectors) == len(inputs):
-            return [[float(x) for x in v] for v in vectors]
-    except ConnectorError as exc:
-        log.info("/api/embed unavailable (%s); trying /v1/embeddings", exc)
-
-    response = gateway_request(
-        "ollama", "POST", "/v1/embeddings", json_body={"model": model, "input": inputs}, timeout=timeout
-    )
-    data = response.json().get("data") or []
-    if len(data) != len(inputs):
-        raise LLMError(f"embedding count mismatch: asked {len(inputs)}, got {len(data)}")
-    ordered = sorted(data, key=lambda d: d.get("index", 0))
-    return [[float(x) for x in item["embedding"]] for item in ordered]
+    data = gateway_request(
+        provider, "POST", "/api/embed", json_body={"model": model, "input": inputs}, timeout=timeout
+    ).json()
+    vectors = data.get("embeddings")
+    if not isinstance(vectors, list) or len(vectors) != len(inputs):
+        raise LLMError(f"{provider} returned no usable embeddings")
+    return [[float(x) for x in v] for v in vectors]
