@@ -28,14 +28,26 @@ log = logging.getLogger(__name__)
 _JSON_BLOCK = re.compile(r"\{.*\}|\[.*\]", re.DOTALL)
 _THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 
-# Pinned model names rot: Google retired gemini-2.5-flash for new keys
-# mid-project. The -latest aliases track the current model, so the agent
-# keeps working without anyone editing this file.
+# Pinned model names rot — Google retired gemini-2.5-flash for new keys
+# mid-project — but the -latest aliases turned out to be the overloaded
+# ones, answering 503 for minutes at a time. So: a named primary that was
+# measured answering in about a second, and siblings to fall back to when
+# it is busy. Capacity is per-model, so moving sideways usually works
+# where retrying the same model does not.
+GEMINI_MODELS = (
+    "gemini-3.5-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-flash-lite-latest",
+    "gemini-3-flash-preview",
+)
+
 DEFAULT_MODELS = {
-    "gemini": "gemini-flash-latest",
+    "gemini": GEMINI_MODELS[0],
     "ollama": "gpt-oss:120b",
     "openai": "gpt-4.1-mini",
 }
+
+BUSY_HINTS = ("is busy right now", "503", "502", "429", "high demand")
 
 
 class LLMError(RuntimeError):
@@ -160,7 +172,23 @@ def chat(
     chosen = model or _model_for(provider)
 
     if provider == "gemini":
-        return _chat_gemini(messages, chosen, temperature, json_mode, timeout)
+        # Try the chosen model, then its siblings: a model that is saturated
+        # stays saturated for a while, and the next one usually is not.
+        candidates = [chosen] + [m for m in GEMINI_MODELS if m != chosen] if model is None else [chosen]
+        last: Exception | None = None
+        for candidate in candidates:
+            try:
+                return _chat_gemini(messages, candidate, temperature, json_mode, timeout)
+            except ConnectorError as exc:
+                text = str(exc)
+                if not any(hint in text for hint in BUSY_HINTS):
+                    raise
+                log.info("gemini model %s unavailable; trying the next one", candidate)
+                last = exc
+        raise ConnectorError(
+            "Every Gemini model tried is busy right now. This is Google's capacity, "
+            f"not your setup. Try again in a minute. Last error: {last}"
+        )
     if provider == "ollama":
         return _chat_ollama(messages, chosen, temperature, json_mode, timeout)
     return _chat_openai_compatible(provider, messages, chosen, temperature, json_mode, timeout)
