@@ -7,8 +7,10 @@
 <title>Quarry — your audience already told you what to make</title>
 <meta name="description" content="Quarry reads your comments and your rivals', and hands back a ranked queue of the videos your audience is actually asking for — with receipts. A personal agent on a Fly.io Sprite." />
 <link rel="icon" href="/static/logo.svg" type="image/svg+xml" />
-<!-- EDIT THIS: your Sprite host, from `sprite info`. The try-it panel calls it directly. -->
-<meta name="quarry-api" content="https://quarry-CHANGEME.sprites.app" />
+<!-- Only needed for the Cloudflare Pages copy, which is on a different origin
+     to the Sprite. Served from the Sprite itself, same-origin is used and this
+     can stay as it is. -->
+<meta name="quarry-api" content="" />
 <link rel="stylesheet" href="/static/brand.css" />
 <style>
   .wrap { max-width: 1160px; margin: 0 auto; padding: 0 28px; }
@@ -496,7 +498,13 @@ where do you get your b roll…"></textarea>
 <script>
 
   // ---- try it ----------------------------------------------------------
-  const API = (document.querySelector('meta[name="quarry-api"]')?.content || "").replace(/\/$/, "");
+  // Served from the Sprite, the page can just call itself, so same-origin is
+  // the default. The meta tag only matters for the Cloudflare Pages copy,
+  // which is on a different origin and has to be told where the Sprite is.
+  const CONFIGURED = (document.querySelector('meta[name="quarry-api"]')?.content || "").trim();
+  const API = CONFIGURED && !CONFIGURED.includes("CHANGEME")
+    ? CONFIGURED.replace(/\/$/, "")
+    : "";
   const $ = (id) => document.getElementById(id);
   const esc = (v) => String(v ?? "").replace(/[&<>"]/g, (c) =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -555,11 +563,6 @@ where do you get your b roll…"></textarea>
     const comments = $("tryin").value.trim();
     if (comments.length < 20) {
       $("tryout").innerHTML = '<div class="terr">Paste at least a few comments first.</div>';
-      return;
-    }
-    if (!API || API.includes("CHANGEME")) {
-      $("tryout").innerHTML = '<div class="terr">This copy of the site has not been pointed at a Sprite yet.' +
-        ' Set the <code>quarry-api</code> meta tag in index.html to your Sprite URL.</div>';
       return;
     }
     const btn = $("tryrun");
