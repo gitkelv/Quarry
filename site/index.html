@@ -595,8 +595,8 @@ where do you get your b roll…"></textarea>
     }
     const btn = $("tryrun");
     btn.disabled = true; btn.innerHTML = '<span class="spin"></span> Reading…';
-    $("tryout").innerHTML = '<p class="tmsg">Embedding every comment, then grouping by meaning. ' +
-      'Usually five to fifteen seconds.</p>';
+    $("tryout").innerHTML = '<p class="tmsg">Reading every comment, then grouping by meaning. ' +
+      'Usually fifteen to thirty seconds — it is thinking, not stuck.</p>';
     try {
       const res = await fetch(API + "/try", {
         method: "POST",
