@@ -159,6 +159,7 @@ def healthz() -> dict[str, Any]:
         "credentials_on_disk": False,
         "auth_header_sent": False,
         "gateway": connector_status["gateway"],
+        "llm": connector_status.get("llm"),
         "connectors": connector_status["connectors"],
         "missing_connectors": connector_status["missing"],
         "discovery_error": connector_status["discovery_error"],
