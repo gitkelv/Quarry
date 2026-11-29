@@ -111,9 +111,13 @@ def _score(members: list[dict[str, Any]]) -> dict[str, Any]:
 GROUP_SYSTEM = (
     "You are a content strategist reading real audience comments{niche}. Group the comments "
     "that are asking for the SAME thing, even when they use completely different words. "
-    "Two comments belong together only if answering one would answer the other. Leave praise, "
-    "jokes and chit-chat out of every group. Never invent a request the comments do not make. "
-    "Reply with JSON only."
+    "Two comments belong together when ONE video would satisfy both — judge by the underlying "
+    "need, not the surface wording. Someone with no space and someone with only dumbbells are "
+    "asking the same thing: how to train without a full gym. Someone asking what to eat and "
+    "someone asking what it costs are asking the same thing: how to eat for this on a budget. "
+    "Prefer fewer, broader groups over many narrow ones; a lone comment that plainly belongs "
+    "with a group should be in it. Leave praise, jokes and chit-chat out of every group. "
+    "Never invent a request the comments do not make. Reply with JSON only."
 )
 
 GROUP_HINT = (

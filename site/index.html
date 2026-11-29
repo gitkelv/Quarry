@@ -26,6 +26,15 @@
     border: 1px solid var(--rule); border-radius: 999px; padding: 10px 10px 10px 20px;
     box-shadow: 0 1px 2px rgba(21,23,26,.04), 0 10px 30px rgba(21,23,26,.07); }
   .navbar .links { display: none; gap: 26px; font-size: 14.5px; color: var(--ink-soft); }
+  .lg-only { display: none; }
+  @media (min-width: 560px) { .lg-only { display: inline; } .sm-only { display: none; } }
+  @media (max-width: 559px) {
+    .navshell { top: 8px; padding-top: 8px; }
+    .navbar { padding: 7px 7px 7px 14px; }
+    .navbar .btn { padding: 9px 14px; font-size: 14px; white-space: nowrap; }
+    .logo .word { font-size: 19px; }
+    .logo img { width: 22px; height: 22px; }
+  }
   .navbar .links a { color: inherit; text-decoration: none; }
   .navbar .links a:hover { color: var(--seam); }
   @media (min-width: 900px) { .navbar .links { display: flex; } }
@@ -115,7 +124,13 @@
     font-size: 13.5px; color: var(--ink-soft); font-style: italic; }
   .tq blockquote cite { display: block; font-style: normal; font-family: var(--mono);
     font-size: 10.5px; color: var(--ink-faint); margin-top: 3px; }
-  .tq.thin h4 { font-weight: 500; color: var(--ink-faint); font-family: var(--sans); font-size: 15px; }
+  .tleft { margin-top: 16px; border-top: 1px solid var(--rule); padding-top: 14px; }
+  .tleft summary { cursor: pointer; list-style: none; font-family: var(--mono); font-size: 12px;
+    color: var(--ink-faint); }
+  .tleft summary::-webkit-details-marker { display: none; }
+  .tleft summary::after { content: " +"; color: var(--seam); }
+  .tleft[open] summary::after { content: " –"; }
+  .tlist { margin-top: 10px; display: grid; gap: 6px; font-size: 13px; color: var(--ink-faint); }
   .tmsg { font-size: 14px; color: var(--ink-soft); }
   .terr { font-size: 13.5px; color: var(--seam-deep); background: var(--seam-tint);
     border: 1px solid #e8cfc1; border-radius: var(--r-md); padding: 12px 14px; }
@@ -228,7 +243,7 @@
     <div class="links">
       <a href="#try">Try it</a><a href="#what">What it does</a><a href="#how">How it works</a><a href="#where">Where it runs</a><a href="#faq">FAQ</a>
     </div>
-    <a class="btn" href="/app">Open the dashboard</a>
+    <a class="btn" href="/app"><span class="sm-only">Dashboard</span><span class="lg-only">Open the dashboard</span></a>
   </div>
 </div></div>
 
@@ -542,19 +557,31 @@ where do you get your b roll…"></textarea>
       $("tryout").innerHTML = tally + '<p class="tmsg">No groups formed — try pasting more comments.</p>';
       return;
     }
-    $("tryout").innerHTML = tally + q.map((i, n) => {
-      const thin = i.unique_authors < 2;
-      const title = i.title || (thin ? i.receipts[0]?.text?.slice(0, 70) + "…" : "unlabelled group");
-      return `<div class="tq ${thin ? "thin" : ""}">
+
+    const requests = q.filter((i) => i.unique_authors >= 2);
+    const rest = q.filter((i) => i.unique_authors < 2);
+
+    const rows = requests.map((i, n) => `
+      <div class="tq">
         <div class="hd"><span class="rk">${String(n + 1).padStart(2, "0")}</span>
-          <h4>${esc(title)}</h4></div>
-        <div class="st"><b>${i.unique_authors}</b> ${i.unique_authors === 1 ? "person" : "people"} asked
-          · <b>${i.size}</b> ${i.size === 1 ? "comment" : "comments"}${i.likes ? ` · ${i.likes} likes` : ""}</div>
+          <h4>${esc(i.title || "unlabelled request")}</h4></div>
+        <div class="st"><b>${i.unique_authors}</b> people asked · <b>${i.size}</b> ${i.size === 1 ? "comment" : "comments"}${i.likes ? ` · ${i.likes} likes` : ""}</div>
         ${i.angle ? `<div class="ang">${esc(i.angle)}</div>` : ""}
-        ${(i.receipts || []).slice(0, thin ? 0 : 2).map((r) =>
+        ${(i.receipts || []).slice(0, 2).map((r) =>
           `<blockquote>${esc(r.text)}<cite>${esc(r.author)}${r.likes ? ` · ${r.likes} likes` : ""}</cite></blockquote>`).join("")}
-      </div>`;
-    }).join("");
+      </div>`).join("");
+
+    // The leftovers are praise and chatter. Worth accounting for, not worth
+    // eight rows of screen above the answer.
+    const leftover = rest.length ? `
+      <details class="tleft">
+        <summary>${rest.length} ${rest.length === 1 ? "comment" : "comments"} didn't form a request</summary>
+        <div class="tlist">${rest.map((i) =>
+          `<div>${esc(i.title || i.receipts[0]?.text || "")}</div>`).join("")}</div>
+      </details>` : "";
+
+    $("tryout").innerHTML = tally + (rows ||
+      '<p class="tmsg">Nothing was asked for more than once. Paste a longer comment section.</p>') + leftover;
   }
 
   $("tryexample").onclick = () => { $("tryin").value = EXAMPLE; $("tryniche").value = "short-form video editing"; };
