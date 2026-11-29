@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Quarry — dashboard</title>
+<link rel="icon" href="/static/logo.svg" type="image/svg+xml" />
+<link rel="stylesheet" href="/static/brand.css" />
+<style>
+  nav { border-bottom: 1px solid var(--rule); background: var(--paper-raised); }
+  nav .inner { max-width: 1240px; margin: 0 auto; padding: 0 26px; height: 68px;
+               display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+  nav .right { display: flex; align-items: center; gap: 12px; }
+
+  main { max-width: 1240px; margin: 0 auto; padding: 30px 26px 70px;
+         display: grid; gap: 22px; grid-template-columns: 1fr; }
+  @media (min-width: 980px) { main { grid-template-columns: 1.3fr 1fr; } }
+
+  .panel { padding: 0; overflow: hidden; }
+  .panel > header { padding: 18px 22px; border-bottom: 1px solid var(--rule); }
+  .panel > header h2 { font-family: var(--display); font-size: 21px; font-weight: 600;
+                       margin: 0; letter-spacing: -0.015em; }
+  .panel > header p { margin: 6px 0 0; font-size: 13.5px; color: var(--ink-faint); }
+  .panel .body { padding: 18px 22px 22px; }
+
+  .toolbar { display: flex; gap: 9px; flex-wrap: wrap; margin-bottom: 16px; }
+
+  .item { padding: 18px 0; border-bottom: 1px solid var(--rule-soft); }
+  .item:first-child { padding-top: 4px; }
+  .item:last-child { border-bottom: 0; padding-bottom: 4px; }
+  .item .top { display: flex; gap: 12px; align-items: baseline; }
+  .item .rank { font-family: var(--mono); font-size: 13px; color: var(--ink-faint); min-width: 22px; }
+  .item h3 { font-family: var(--display); font-size: 20px; font-weight: 600;
+             margin: 0; letter-spacing: -0.012em; flex: 1; }
+  .item .stats { display: flex; gap: 16px; margin: 8px 0 0 34px;
+                 font-family: var(--mono); font-size: 12.5px; color: var(--ink-faint); }
+  .item .stats b { color: var(--ink); font-weight: 600; }
+  .item .angle { margin: 9px 0 0 34px; font-size: 14.5px; color: var(--ink-soft); }
+  .item blockquote { margin: 9px 0 0 34px; padding-left: 12px; border-left: 2px solid var(--rule);
+                     font-size: 14px; color: var(--ink-soft); font-style: italic; }
+  .item blockquote cite { display: block; font-style: normal; font-family: var(--mono);
+                          font-size: 11px; color: var(--ink-faint); margin-top: 4px; }
+  .item .meter { margin: 12px 0 0 34px; }
+
+  .hook { padding: 14px 0; border-bottom: 1px solid var(--rule-soft); }
+  .hook:last-child { border-bottom: 0; }
+  .hook .tag { display: flex; justify-content: space-between; font-family: var(--mono);
+               font-size: 11.5px; color: var(--ink-faint); }
+  .hook .tag .score { color: var(--seam); font-weight: 500; }
+  .hook p { margin: 7px 0 9px; font-size: 16px; font-weight: 600; letter-spacing: -0.008em; }
+  .hook .why { font-size: 13px; color: var(--ink-faint); font-weight: 400; margin-top: -4px; }
+
+  .pattern { padding: 13px 0; border-bottom: 1px solid var(--rule-soft); }
+  .pattern:last-child { border-bottom: 0; }
+  .pattern .name { font-family: var(--display); font-size: 16.5px; font-weight: 600; }
+  .pattern .shape { font-family: var(--mono); font-size: 12.5px; color: var(--seam); margin-top: 5px; }
+  .pattern .why { font-size: 13.5px; color: var(--ink-soft); margin-top: 5px; }
+
+  .empty { color: var(--ink-faint); font-size: 14px; padding: 14px 0; }
+  .err { color: var(--seam-deep); background: var(--seam-tint); border: 1px solid #e8cfc1;
+         border-radius: var(--r-md); padding: 12px 14px; font-size: 13.5px;
+         font-family: var(--mono); white-space: pre-wrap; }
+  .status { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="inner">
+    <a class="logo" href="/">
+      <img src="/static/logo.svg" alt="" width="26" height="26" />
+        <rect x="9" y="15" width="40" height="8" rx="2" fill="#15171A"/>
+        <rect x="9" y="28" width="52" height="8" rx="2" fill="#A8481B"/>
+        <rect x="9" y="41" width="30" height="8" rx="2" fill="#15171A" opacity="0.45"/>
+      </svg>
+      <span class="word">Quarry</span>
+    </a>
+    <div class="right">
+      <span class="pill verified" id="proof">checking…</span>
+      <a class="btn ghost" href="/">Site</a>
+    </div>
+  </div>
+</nav>
+
+<main>
+  <section class="panel card">
+    <header>
+      <h2>Demand queue</h2>
+      <p>What your audience is asking for, ranked by how many distinct people asked.</p>
+    </header>
+    <div class="body">
+      <div class="toolbar">
+        <button class="btn" id="btn-mine">Run the mine</button>
+        <button class="btn ghost" id="btn-rebuild">Re-cluster only</button>
+        <button class="btn ghost" id="btn-reload">Reload</button>
+      </div>
+      <div id="queue"><div class="empty">Loading…</div></div>
+    </div>
+  </section>
+
+  <section class="panel card">
+    <header>
+      <h2>Hook Lab</h2>
+      <p>The shapes working in your niche this week, applied to your draft.</p>
+    </header>
+    <div class="body">
+      <div class="toolbar"><button class="btn ghost" id="btn-patterns">Relearn patterns</button></div>
+      <div id="patterns"><div class="empty">No patterns learned yet.</div></div>
+      <div style="margin-top:18px">
+        <textarea id="draft" placeholder="Paste a draft hook or caption…"></textarea>
+        <div class="toolbar" style="margin:10px 0 0"><button class="btn" id="btn-rewrite">Rewrite &amp; score</button></div>
+        <div id="rewrites"></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let TOKEN = sessionStorage.getItem("quarryToken") || "";
+
+function needToken() {
+  if (!TOKEN) {
+    TOKEN = prompt("Owner token (AGENT_OWNER_TOKEN):") || "";
+    if (TOKEN) sessionStorage.setItem("quarryToken", TOKEN);
+  }
+  return TOKEN;
+}
+
+async function api(path, { method = "GET", body } = {}) {
+  const headers = { "Content-Type": "application/json" };
+  if (method !== "GET") headers["X-Agent-Token"] = needToken();
+  const res = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined });
+  const text = await res.text();
+  let data; try { data = JSON.parse(text); } catch { data = { detail: text }; }
+  if (!res.ok) throw new Error(data.detail || res.status);
+  return data;
+}
+
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;" }[c]));
+
+async function loadHealth() {
+  try {
+    const h = await api("/healthz");
+    const names = Object.keys(h.connectors || {});
+    $("proof").textContent = names.length
+      ? names.join(" + ") + " · no keys on disk"
+      : "no connectors granted yet";
+  } catch { $("proof").textContent = "health check failed"; }
+}
+
+async function loadQueue() {
+  const el = $("queue");
+  try {
+    const items = (await api("/mine/queue?limit=20")).queue || [];
+    if (!items.length) { el.innerHTML = '<div class="empty">Nothing mined yet. Hit “Run the mine”.</div>'; return; }
+    const max = Math.max(...items.map(i => i.score || 0), 1);
+    el.innerHTML = items.map((i, n) => `
+      <div class="item">
+        <div class="top">
+          <span class="rank">${String(n + 1).padStart(2, "0")}</span>
+          <h3>${esc(i.title || "unlabelled request")}</h3>
+        </div>
+        <div class="stats">
+          <span><b>${i.unique_authors}</b> people asked</span>
+          <span><b>${i.size}</b> comments</span>
+          <span>${Math.round((i.own_share || 0) * 100)}% your audience</span>
+        </div>
+        ${i.angle ? `<div class="angle">${esc(i.angle)}</div>` : ""}
+        ${(i.receipts || []).slice(0, 2).map(r => `<blockquote>${esc(r.text)}
+            <cite>${esc(r.author)} · ${r.likes} likes · ${esc(r.source)}</cite></blockquote>`).join("")}
+        <div class="meter"><i style="width:${Math.round((i.score / max) * 100)}%"></i></div>
+      </div>`).join("");
+  } catch (e) { el.innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+}
+
+async function loadPatterns() {
+  const el = $("patterns");
+  try {
+    const ps = (await api("/hooklab/patterns")).patterns || [];
+    if (!ps.length) { el.innerHTML = '<div class="empty">No patterns learned yet.</div>'; return; }
+    el.innerHTML = ps.map(p => `
+      <div class="pattern">
+        <div class="name">${esc(p.name)}</div>
+        <div class="shape">${esc(p.shape)}</div>
+        <div class="why">${esc(p.why)}</div>
+      </div>`).join("");
+  } catch (e) { el.innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+}
+
+function renderRewrites(d) {
+  $("rewrites").innerHTML = `
+    <div class="hook">
+      <div class="tag"><span>your draft</span><span class="score">${d.baseline.score}</span></div>
+      <p style="font-weight:400;color:var(--ink-faint);font-style:italic">${esc(d.draft)}</p>
+      <div class="why">${esc(d.baseline.critique || "")}</div>
+    </div>
+    ${(d.rewrites || []).map(r => `
+      <div class="hook">
+        <div class="tag"><span>${esc(r.pattern)}</span><span class="score">${r.score}</span></div>
+        <p>${esc(r.hook)}</p>
+        <div class="why">${esc(r.why)}</div>
+        <div class="meter" style="margin-top:9px"><i style="width:${r.score}%"></i></div>
+      </div>`).join("")}`;
+}
+
+async function withBusy(btn, fn) {
+  btn.disabled = true; const label = btn.textContent; btn.textContent = "working…";
+  try { await fn(); } catch (e) { alert(e.message); }
+  finally { btn.disabled = false; btn.textContent = label; }
+}
+
+$("btn-mine").onclick = () => withBusy($("btn-mine"), async () => {
+  await api("/mine/run", { method: "POST", body: { limit_per_side: 250 } });
+  await loadQueue(); await loadHealth();
+});
+$("btn-rebuild").onclick = () => withBusy($("btn-rebuild"), async () => {
+  await api("/mine/rebuild", { method: "POST" }); await loadQueue();
+});
+$("btn-reload").onclick = () => withBusy($("btn-reload"), async () => { await loadQueue(); await loadHealth(); });
+$("btn-patterns").onclick = () => withBusy($("btn-patterns"), async () => {
+  await api("/hooklab/refresh", { method: "POST", body: { limit: 120 } }); await loadPatterns();
+});
+$("btn-rewrite").onclick = () => withBusy($("btn-rewrite"), async () => {
+  const draft = $("draft").value.trim();
+  if (draft.length < 4) { alert("Paste a draft first."); return; }
+  renderRewrites(await api("/hooklab/rewrite", { method: "POST", body: { draft, max_patterns: 3 } }));
+});
+
+loadHealth(); loadQueue(); loadPatterns();
+</script>
+</body>
+</html>

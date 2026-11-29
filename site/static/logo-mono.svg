@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Quarry">
+  <title>Quarry</title>
+  <path d="M12 7h40a7 7 0 0 1 7 7v24a7 7 0 0 1-7 7H28l-11 9.5a1.6 1.6 0 0 1-2.6-1.2V45H12a7 7 0 0 1-7-7V14a7 7 0 0 1 7-7z"
+        fill="none" stroke="currentColor" stroke-width="3.4" stroke-linejoin="round"/>
+  <rect x="14.5" y="16"   width="22" height="5.4" rx="2.7" fill="currentColor" opacity="0.38"/>
+  <rect x="14.5" y="23.8" width="35" height="5.4" rx="2.7" fill="currentColor"/>
+  <rect x="14.5" y="31.6" width="16" height="5.4" rx="2.7" fill="currentColor" opacity="0.38"/>
+</svg>

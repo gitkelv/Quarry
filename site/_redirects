@@ -1,0 +1,14 @@
+# Cloudflare Pages redirects.
+#
+# The marketing site is static and lives here. Everything that needs to run —
+# the dashboard, the API docs, the health check — lives on the Sprite, because
+# Sprites connector calls are only authorised from inside a running Sprite.
+#
+# EDIT THIS: replace the host below with your own `sprite info` URL.
+
+/app      https://quarry-CHANGEME.sprites.app/app      302
+/app/*    https://quarry-CHANGEME.sprites.app/app/:splat 302
+/docs     https://quarry-CHANGEME.sprites.app/docs     302
+/docs/*   https://quarry-CHANGEME.sprites.app/docs/:splat 302
+/healthz  https://quarry-CHANGEME.sprites.app/healthz  302
+/state    https://quarry-CHANGEME.sprites.app/state    302
