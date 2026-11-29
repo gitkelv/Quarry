@@ -28,8 +28,11 @@ log = logging.getLogger(__name__)
 _JSON_BLOCK = re.compile(r"\{.*\}|\[.*\]", re.DOTALL)
 _THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 
+# Pinned model names rot: Google retired gemini-2.5-flash for new keys
+# mid-project. The -latest aliases track the current model, so the agent
+# keeps working without anyone editing this file.
 DEFAULT_MODELS = {
-    "gemini": "gemini-2.5-flash",
+    "gemini": "gemini-flash-latest",
     "ollama": "gpt-oss:120b",
     "openai": "gpt-4.1-mini",
 }
