@@ -250,3 +250,7 @@ A Sprite asleep runs no timers, so an in-process scheduler only fires while the 
 - When a new comment joins a group from an earlier run, the centroid is recomputed from the new members only, so long-lived groups drift slowly.
 - Only the top `MAX_LABELLED_CLUSTERS` groups get a model-written title. The rest are scored and stored but unlabelled, which is what keeps cost flat as the archive grows.
 - Hook Lab scores are model judgements against a fixed rubric. They are useful for comparing rewrites in one run, not as an absolute measure.
+
+## Credits
+
+Built by [@gitkelv](https://github.com/gitkelv) for Fly.io Hacksgiving 2026.
